@@ -11,6 +11,7 @@
   const reduced = () => window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const POLL_S = 15;            // Plan B data is published every 60s; the app looks every 15s
   const STALE_S = 86400;          // published state older than this = the desk is offline
+  const ASLEEP_S = 600;           // older than this (heartbeat commit every 5 min + Pages deploy): the desk's computer is paused
   const MINT_RX = /^[1-9A-HJ-NP-Za-km-z]{32,48}$/;
   const KEY_RX = /^[A-Za-z0-9_-]{24,200}$/;
   const BOT_TITLE = { scanner: "Scanner", analyst: "Analyst", brain: "Brain", executor: "Executor", risk: "Risk" };
@@ -101,7 +102,7 @@
       remember(st.positions); (st.bots || []).forEach(b => { remember(b.feed); remember(b.waiting); if (b.last) remember([b.last]); });
       if (act) remember(act.rows); if (ord) remember(ord.rows);
       const age = Date.now() / 1000 - st.ts;
-      S.err = (!API && age > STALE_S) ? "stale" : null;
+      S.err = API ? null : age > STALE_S ? "stale" : age > ASLEEP_S ? "asleep" : null;
       if (!S.account || (++S.pollN % 4) === 0) src.account().then(a => { S.account = a; if (route().name === "account") renderAccount(); }).catch(() => {});
     } catch (e) {
       S.err = e.nokey ? "nokey" : (e.status === 401 ? "auth" : "offline");
@@ -140,6 +141,7 @@
   function errText() {
     if (!S.err) return "";
     if (S.err === "nokey") return "No data link on this device · paste your personal link below";
+    if (S.err === "asleep") return `Desk asleep since ${hhmm(S.state.ts)} · its computer pauses between check-ins and the desk resumes on its own`;
     if (S.err === "auth") return "Desk offline · token refused (401) · open your local link again";
     const n = Math.max(0, Math.ceil((S.nextTry - Date.now()) / 1000));
     return `Desk offline · retrying in ${n}s · last update ${S.state ? hhmm(S.state.ts) : "—"}`;
@@ -332,7 +334,7 @@
       `<span class="t">${esc(orderLine(o))}</span>${checksHTML(o.checks || {})}`;
     // bots
     const running = (st.bots || []).filter(b => b.status === "ok").length;
-    $("#botshead").textContent = `Bots · ${running} running`;
+    $("#botshead").textContent = S.err === "asleep" ? "Bots · asleep" : `Bots · ${running} running`;
     const sig = JSON.stringify(st.bots);
     if ($("#carousel").dataset.sig !== sig) {
       $("#carousel").dataset.sig = sig;

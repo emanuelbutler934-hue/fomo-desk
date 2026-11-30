@@ -242,18 +242,41 @@
       flash(el, a == null || b == null || b >= a);
     }
   }
-  function playEnter(root) {
-    if (!enterPending) return;
+  function tweenText(el, next, doFlash) {
+    if (!el || next == null) return;
+    const prev = el.dataset.v;
+    if (prev === next) return;
+    if (prev && !el.querySelector(".odo")) {
+      el.dataset.v = "";
+      odo(el, prev);
+      requestAnimationFrame(() => setMoney(el, next, doFlash));
+      return;
+    }
+    setMoney(el, next, doFlash !== false);
+  }
+  const ENTER_SEL = ".bal, .chart-wrap, .screen, .burner, .bcard, .list, .row, .orow, .poscard, .stats, .stat, .audit, .group, .lastorder, .ranges, .set, .lrow, .price, .coin-h, .btns, .btn, .empty-state, .sh, .feed .fr, .bar, .layer, .note, .pill";
+  function animateIn(container) {
     enterPending = false;
     if (reduced()) return;
-    const box = root || $("#view");
+    const box = container && container.nodeType ? container : $("#view");
     if (!box) return;
-    const els = $$(".bal, .chart-wrap, .screen, .burner, .bcard, .list, .poscard, .stats, .audit, .group, .lastorder, .ranges", box);
-    els.forEach((el, i) => {
-      el.classList.remove("enter");
-      el.style.animationDelay = Math.min(i, 14) * 45 + "ms";
+    const all = $$(ENTER_SEL, box).filter(el => !el.dataset.entered && !el.classList.contains("sk") && !el.closest(".sk"));
+    const skipIfChild = (el, childSel, selfClass) => el.classList.contains(selfClass) && el.querySelector(childSel);
+    const els = all.filter(el => {
+      if (skipIfChild(el, ".row, .lrow, .set", "list")) return false;
+      if (skipIfChild(el, ".stat", "stats")) return false;
+      if (skipIfChild(el, ".list, .lrow, .set, .seg", "group")) return false;
+      if (skipIfChild(el, ".fr", "feed")) return false;
+      if (skipIfChild(el, ".btn", "btns")) return false;
+      if (skipIfChild(el, ".layer", "audit")) return false;
+      return true;
     });
-    void box.offsetWidth;
+    els.forEach((el, i) => {
+      el.dataset.entered = "1";
+      el.classList.remove("enter");
+      el.style.animationDelay = Math.min(i, 20) * 40 + "ms";
+    });
+    if (els.length) void box.offsetWidth;
     els.forEach(el => el.classList.add("enter"));
   }
   function watchOrders() {
@@ -349,14 +372,30 @@
     return { name: ["home", "bots", "activity", "account", "coin", "audit"].includes(name) ? name : "home", arg: arg ? decodeURIComponent(arg) : null };
   }
   let current = null;
+  const TAB_I = { home: 0, bots: 1, activity: 2, account: 3, coin: 2, audit: 2 };
+  function swapView(dir) {
+    const view = $("#view");
+    if (!view) return;
+    if (!reduced() && dir != null) {
+      view.classList.remove("view-in");
+      view.style.setProperty("--slide", (dir > 0 ? 28 : -28) + "px");
+      void view.offsetWidth;
+      view.classList.add("view-in");
+    }
+    animateIn(view);
+  }
   function go() {
     const r = route();
+    const prev = current;
     markEnter();
     closeSheet();
     $$(".tab").forEach(t => t.classList.toggle("on", t.dataset.tab === (r.name === "coin" || r.name === "audit" ? "" : r.name)));
+    const prevName = prev ? prev.split(":")[0] : "";
+    const dir = prev ? ((TAB_I[r.name] ?? 0) >= (TAB_I[prevName] ?? 0) ? 1 : -1) : null;
     current = r.name + ":" + (r.arg || "");
     window.scrollTo(0, 0);
     ({ home: renderHome, bots: renderBots, activity: renderActivity, account: renderAccount, coin: renderCoin, audit: renderAudit }[r.name])(r.arg);
+    swapView(dir);
   }
   function update() {
     const r = route();
@@ -397,6 +436,7 @@
     $("#screen").onclick = openFullscreen;
     $("#homeact").dataset.sig = ""; $("#carousel").dataset.sig = "";
     updateHome();
+    animateIn();
   }
   function drawChart(force) {
     if (!chart || !S.chart || !S.chart.ranges) return;
@@ -481,7 +521,7 @@
       if ($("#homeact").dataset.sig !== s2) { $("#homeact").dataset.sig = s2;
         $("#homeact").innerHTML = rows.length ? `<div class="list">${rows.map(actRow).join("")}</div>` : '<div class="empty-state">Waiting for the first trade</div>'; }
     }
-    playEnter();
+    animateIn();
   }
   function orderLine(o) {
     const sym = o.symbol || (o.mint || "").slice(0, 6), usd = o.fillUsd != null ? o.fillUsd : o.usd;
@@ -540,6 +580,7 @@
       bindAddr();
       const bum = $("#bum"); if (bum) bum.dataset.v = usd;
       const bp = $("#burnerpnl"); if (bp) bp.dataset.v = money(pnl);
+      animateIn(wrap);
       return;
     }
     setMoney($("#bum"), usd);
@@ -628,14 +669,18 @@
     $("#view").innerHTML = `<header class="navbar"><div class="center">Bots</div></header>${errRow()}
       <div id="botlist">${BOTS.map(() => `<div class="bcard full">${sk("40%", 20)}<div style="height:10px"></div>${sk("100%", 120)}</div>`).join("")}</div>`;
     loadBots();
+    animateIn();
   }
   function loadBots() { BOTS.forEach(n => src.bot(n).then(b => { S.bots[n] = b; remember(b.decisions); paintBots(); }).catch(() => paintBots())); }
   let botsTick = 0;
-  function updateBots() { paintErr(); if (++botsTick % 1 === 0) loadBots(); }
+  function updateBots() { paintErr(); if (++botsTick % 1 === 0) loadBots(); animateIn(); }
   function paintBots() {
     if (route().name !== "bots") return;
     const st = S.state, have = BOTS.map(n => S.bots[n] || (st && { card: (st.bots || []).find(b => b.name === n), decisions: null }));
     if (have.some(x => !x || !x.card)) return;      // keep the skeleton until all 5 are in
+    const sig = JSON.stringify(have.map(b => ({ n: b.card && b.card.name, s: b.card && b.card.status, c: b.card && b.card.count, p: b.card && b.card.paused, d: b.decisions })));
+    if ($("#botlist").dataset.sig === sig) { animateIn($("#botlist")); return; }
+    $("#botlist").dataset.sig = sig;
     $("#botlist").innerHTML = have.map(b => {
       const c = b.card, dec = b.decisions;
       const lock = c.name === "risk" && c.locked;
@@ -648,7 +693,7 @@
         ${dec == null ? sk("100%", 40) : dec.length ? `<div class="list plain" style="background:#000">${dec.slice(0, 20).map(x => decRow(c.name, x)).join("")}</div>` : '<div class="small muted">No decisions yet today</div>'}
       </div>`;
     }).join("");
-    playEnter();
+    animateIn();
   }
   function decRow(bot, x) {
     const go = x.mint ? (bot === "analyst" || bot === "scanner" ? "#/audit/" : "#/coin/") + enc(x.mint) : "";
@@ -662,6 +707,7 @@
   function renderActivity() {
     $("#view").innerHTML = `<header class="navbar"><div class="center">Activity</div></header>${errRow()}<div id="actlist">${[0, 1, 2, 3, 4, 5].map(() => sk("100%", 60, "margin-bottom:6px")).join("")}</div>`;
     actPages = null; updateActivity();
+    animateIn();
   }
   function updateActivity() {
     paintErr();
@@ -670,13 +716,18 @@
     else if (actPages.rows.length <= 30) actPages = { rows: S.activity.rows.slice(), next: nextCursor(S.activity) };
     const rows = actPages.rows;
     if (rows.length) LS.setItem("desk.seenAct", String(rows[0].id));
-    $("#actlist").innerHTML = rows.length ? `<div class="list">${rows.map(actRow).join("")}</div>${actPages.next ? '<button class="more" id="more">Load more</button>' : ""}`
-      : '<div class="empty-state">Nothing yet today</div>';
+    const actEl = $("#actlist");
+    const sig = JSON.stringify(rows.map(r => r.id)) + ":" + String(actPages.next || "");
+    if (actEl && actEl.dataset.sig !== sig) {
+      actEl.dataset.sig = sig;
+      actEl.innerHTML = rows.length ? `<div class="list">${rows.map(actRow).join("")}</div>${actPages.next ? '<button class="more" id="more">Load more</button>' : ""}`
+        : '<div class="empty-state">Nothing yet today</div>';
+    }
     const m = $("#more"); if (m) m.onclick = async () => { m.textContent = "Loading…";
       try { const p = await src.activity(actPages.next); actPages.rows = actPages.rows.concat(p.rows); actPages.next = nextCursor(p); remember(p.rows); updateActivity(); }
       catch (_) { m.textContent = "Couldn't load · tap to retry"; } };
     bellDot();
-    playEnter();
+    animateIn();
   }
   function bellDot() { const b = $("#belldot"); if (!b || !S.activity) return; const top = (S.activity.rows || [])[0];
     b.hidden = !(top && String(top.id) !== LS.getItem("desk.seenAct")); }
@@ -688,10 +739,11 @@
       <div id="coin">${sk("60%", 30, "margin-top:8px")}${sk("40%", 18, "margin-top:10px")}${sk("80%", 70, "margin-top:14px")}${sk("100%", 220, "margin-top:14px")}
       <div class="stats">${sk("100%", 54)}${sk("100%", 54)}${sk("100%", 54)}</div>${sk("100%", 50, "margin-top:12px")}</div>`;
     paintErr();
+    animateIn();
     src.coin(mint).then(c => paintCoin(c)).catch(e => {
       if (e.status === 404) { const k = S.known.get(mint) || {};
         $("#coin").innerHTML = `<div class="empty-state">${esc(k.symbol || mint.slice(0, 6))} isn't in today's published coin data.</div>
-          <div class="btns">${k.link ? `<a class="btn" href="${esc(k.link)}" target="_blank" rel="noopener noreferrer">Open on FOMO</a>` : ""}<a class="btn" href="#/audit/${enc(mint)}">See the audit</a></div>`; }
+          <div class="btns">${k.link ? `<a class="btn" href="${esc(k.link)}" target="_blank" rel="noopener noreferrer">Open on FOMO</a>` : ""}<a class="btn" href="#/audit/${enc(mint)}">See the audit</a></div>`; animateIn($("#coin")); }
       else { S.err = S.err || "offline"; paintErr(); }
     });
   }
@@ -707,19 +759,22 @@
     $("#coin").innerHTML = `
       <div class="coin-h"><span class="coin-name">${esc(c.name || c.symbol)}</span>${sh ? `<a class="chip ${good ? "good" : "badc"}" href="#/audit/${enc(c.mint)}">🛡 ${esc(sh)}</a>` : ""}${c.rug && c.rug.score != null ? `<span class="chip ${(c.rug.score >= 70 && !(c.rug.flags || []).length) ? "good" : "badc"}">rug ${Math.round(c.rug.score)}${(c.rug.flags || []).length ? " · " + (c.rug.flags.slice(0, 3).join(", ")) : ""}</span>` : ""}</div>
       <div class="sec" style="margin-top:2px">${esc(c.symbol)} · ${esc(c.chain || "Solana")}${c.ageHours != null ? " · " + age(c.ageHours) : ""}</div>
-      <div class="price">${c.price != null ? esc(price(c.price)) : sk("70%", 64)}</div>
-      ${since != null ? `<div class="${since >= 0 ? "up" : "down"}" style="font-weight:600">${since >= 0 ? "▲" : "▼"} ${Math.abs(since).toFixed(2)}% since entry</div>` : ""}
+      <div class="price" id="coinprice">${c.price != null ? esc(price(c.price)) : sk("70%", 64)}</div>
+      ${since != null ? `<div id="coinsince" class="${since >= 0 ? "up" : "down"}" style="font-weight:600">${since >= 0 ? "▲" : "▼"} ${Math.abs(since).toFixed(2)}% since entry</div>` : ""}
       <div class="chart-wrap" style="height:220px;margin-top:12px"><canvas id="candles"></canvas></div>
       ${c.candles && c.candles.length ? "" : '<div class="small muted">No 1-minute prices yet</div>'}
-      <div class="stats"><div class="stat"><div class="l">Market cap</div><div class="v">${esc(short(c.marketCap) || "n/a")}</div></div>
-        <div class="stat"><div class="l">Liquidity</div><div class="v">${esc(short(c.liquidityUsd) || "n/a")}</div></div>
-        <div class="stat"><div class="l">Holders</div><div class="v">${c.holders != null ? Number(c.holders).toLocaleString("en-US") : "n/a"}</div></div></div>
-      ${pos ? `<div class="poscard">${esc(pos.label)}${pos.valueUsd != null ? `<div class="small muted" style="margin-top:4px">Now ${money(pos.valueUsd)}${pos.closedAt ? "" : ""}</div>` : ""}${pos.closedAt ? `<div class="small muted" style="margin-top:4px">Closed ${hhmm(pos.closedAt)} · ${esc(pos.exitReason || "")}${pos.pnlUsd != null ? " · " + (pos.pnlUsd >= 0 ? "+" : "") + money(pos.pnlUsd) : ""}</div>` : ""}</div>` : ""}
+      <div class="stats"><div class="stat"><div class="l">Market cap</div><div class="v" id="coinmc">${esc(short(c.marketCap) || "n/a")}</div></div>
+        <div class="stat"><div class="l">Liquidity</div><div class="v" id="coinliq">${esc(short(c.liquidityUsd) || "n/a")}</div></div>
+        <div class="stat"><div class="l">Holders</div><div class="v" id="coinholders">${c.holders != null ? Number(c.holders).toLocaleString("en-US") : "n/a"}</div></div></div>
+      ${pos ? `<div class="poscard">${esc(pos.label)}${pos.valueUsd != null ? `<div class="small muted" style="margin-top:4px">Now <span id="coinposv">${money(pos.valueUsd)}</span>${pos.closedAt ? "" : ""}</div>` : ""}${pos.closedAt ? `<div class="small muted" style="margin-top:4px">Closed ${hhmm(pos.closedAt)} · ${esc(pos.exitReason || "")}${pos.pnlUsd != null ? " · " + (pos.pnlUsd >= 0 ? "+" : "") + money(pos.pnlUsd) : ""}</div>` : ""}</div>` : ""}
       <div class="btns"><a class="btn" href="${esc(c.link)}" target="_blank" rel="noopener noreferrer">Open on FOMO</a>
         <button class="btn danger ${c.canSell ? "" : "off"}" id="sellnow">Sell now</button></div>`;
     requestAnimationFrame(() => DeskCharts.candles($("#candles"), c.candles, exit, c.exitLine != null ? "exit " + price(exit) : exit != null ? "stop " + price(exit) : null));
     $("#sellnow").onclick = () => sellSheet(c);
-    playEnter();
+    if (c.price != null) tweenText($("#coinprice"), price(c.price));
+    if (c.marketCap != null) tweenText($("#coinmc"), short(c.marketCap), false);
+    if (pos && pos.valueUsd != null) tweenText($("#coinposv"), money(pos.valueUsd));
+    animateIn();
   }
   function sellSheet(c) {
     let p = 100;
@@ -737,8 +792,9 @@
     $("#view").innerHTML = `<header class="navbar"><a class="back" href="javascript:history.back()">‹ Back</a><div class="center" id="audtitle">Audit</div><span style="min-width:60px"></span></header>${errRow()}
       <div id="audit">${sk("50%", 28, "margin-top:8px")}<div class="audit"><div class="stack">${sk("64px", 400)}</div><div class="layers">${Array(8).fill(sk("100%", 40, "margin:6px 0")).join("")}</div></div></div>`;
     paintErr();
+    animateIn();
     src.audit(mint).then(paintAudit).catch(e => {
-      if (e.status === 404) $("#audit").innerHTML = '<div class="empty-state">Analyst hasn\'t taken this coin apart.</div>';
+      if (e.status === 404) { $("#audit").innerHTML = '<div class="empty-state">Analyst hasn\'t taken this coin apart.</div>'; animateIn($("#audit")); }
       else { S.err = S.err || "offline"; paintErr(); }
     });
   }
@@ -759,7 +815,7 @@
       <div class="btns">${a.link ? `<a class="btn" href="${esc(a.link)}" target="_blank" rel="noopener noreferrer">Open on FOMO</a>` : ""}<a class="btn" href="#/coin/${enc(a.mint)}">Coin</a></div>`;
     const discs = $$(".disc"), rows = $$(".layer"), beam = $("#beam");
     const mark = i => { rows[i].classList.add("done"); discs[i].classList.add(L[i].pass === true ? "ok" : L[i].pass === false ? "bad" : "na"); };
-    playEnter();
+    animateIn();
     if (reduced()) { L.forEach((_, i) => mark(i)); return; }
     beam.style.opacity = 1; let i = 0;
     const step = () => { if (route().name !== "audit") return; if (i >= 8) { beam.style.opacity = 0; return; }
@@ -783,7 +839,7 @@
     const a = S.account;
     const head = `<header class="navbar"><div class="center">Account</div></header>${errRow()}`;
     if (!a) { $("#view").innerHTML = head + `${sk("100%", 44, "margin-top:12px")}${sk("100%", 100, "margin-top:22px")}${sk("100%", 150, "margin-top:22px")}${sk("100%", 300, "margin-top:22px")}`;
-      paintErr(); if (hasKey()) src.account().then(x => { S.account = x; renderAccount(); }).catch(() => {}); return; }
+      paintErr(); animateIn(); if (hasKey()) src.account().then(x => { S.account = x; renderAccount(); }).catch(() => {}); return; }
     const groups = a.settings || {};
     const GN = { scanner: "Scanner", analyst: "Analyst", social: "Social", brain: "Brain", executor: "Executor", risk: "Risk", desk: "Desk" };
     const setRow = s => {
@@ -803,8 +859,8 @@
       <div class="group" style="margin-top:12px"><div class="seg" id="modeseg"><button data-mode="PAPER" class="${a.mode === "PAPER" ? "on" : ""}">PAPER</button><button data-mode="LIVE" class="${a.mode === "LIVE" ? "on" : ""}">LIVE</button></div>
         <div class="note">${a.liveLocked ? "LIVE is locked. Missing: " + gateMissing(a) + ". Switching to LIVE also needs you to type LIVE." : "Switching to LIVE needs you to type LIVE."}</div></div>
       <div class="group"><div class="list plain">
-        <div class="lrow" style="cursor:default"><span class="l">Cash</span><span class="r num" style="color:#fff;font-weight:600">${a.cash != null ? money(a.cash) : "—"}</span></div>
-        <div class="lrow" data-edit="paper_start_cash"><span class="l">Night start cash (PAPER)</span><span class="r num">${a.startBalance != null ? money(a.startBalance) : "—"}</span><span class="chev">›</span></div>
+        <div class="lrow" style="cursor:default"><span class="l">Cash</span><span class="r num" id="acctcash" style="color:#fff;font-weight:600">${a.cash != null ? money(a.cash) : "—"}</span></div>
+        <div class="lrow" data-edit="paper_start_cash"><span class="l">Night start cash (PAPER)</span><span class="r num" id="acctstart">${a.startBalance != null ? money(a.startBalance) : "—"}</span><span class="chev">›</span></div>
       </div></div>
       <div class="group"><div class="list plain">
         ${a.profileUrl ? `<a class="lrow" href="${esc(a.profileUrl)}" target="_blank" rel="noopener noreferrer"><span class="l">Your FOMO profile</span><span class="r">${esc(a.fomoHandle || "")}</span><span class="chev">›</span></a>`
@@ -838,7 +894,9 @@
       : openSheet(`<h4>Send test push</h4><p>Telegram is ${esc((a.pushes && a.pushes.telegram) || "not connected")}. Nothing was sent.</p><button class="btn" data-close>OK</button>`);
     $("#watch").onclick = () => openSheet(`<h4>Watch in Grok Bot</h4><p>Your bot's own computer is shown in the Grok Bot app: open this bot's chat and tap its computer to watch live. The card on Home shows the newest frame the desk published.</p><button class="btn" data-close>OK</button>`);
     $("#forget").onclick = () => { LS.removeItem("desk.d"); LS.removeItem("desk.t"); S.state = null; S.account = null; toast("Data link removed"); poll(); renderAccount(); };
-    playEnter();
+    if (a.cash != null) tweenText($("#acctcash"), money(a.cash));
+    if (a.startBalance != null) tweenText($("#acctstart"), money(a.startBalance));
+    animateIn();
   }
   function findSetting(key) { const g = (S.account && S.account.settings) || {}; for (const k in g) { const s = g[k].find(x => x.key === key); if (s) return s; } return { key, type: "text" }; }
   function editSheet(key) {
@@ -901,7 +959,7 @@
     const root = $("#sheet-root");
     root.innerHTML = `<div class="scrim" data-close></div><div class="sheet" role="dialog"><div class="grab"></div>${html}</div>`;
     const sh = $(".sheet", root);
-    requestAnimationFrame(() => { $(".scrim", root).classList.add("on"); sh.classList.add("on"); });
+    requestAnimationFrame(() => { $(".scrim", root).classList.add("on"); sh.classList.add("on"); animateIn(sh); });
     root.onclick = e => { if (e.target.closest("[data-close]")) closeSheet(); };
     return sh;
   }
@@ -925,7 +983,7 @@
       const hits = [...S.known.values()].filter(k => (k.symbol || "").toLowerCase().includes(s) || (k.name || "").toLowerCase().includes(s) || k.mint.toLowerCase().startsWith(s)).slice(0, 20);
       out.innerHTML = hits.length ? `<div class="list plain" style="background:#000">${hits.map(k => `<div class="row" data-go="#/coin/${enc(k.mint)}"><div class="rmain"><div class="rt">${esc(k.symbol || k.mint.slice(0, 6))}</div><div class="rs">${esc(k.name || "")} · ${esc(k.mint.slice(0, 4))}…${esc(k.mint.slice(-4))}</div>${fomoA(k.link)}</div></div>`).join("")}</div>`
         : `<div class="small muted">${MINT_RX.test(q.value.trim()) ? `<a class="fomo" href="#/coin/${enc(q.value.trim())}">Look up this mint</a>` : "Not in today's data. Paste the mint to look it up."}</div>`; };
-    q.oninput = run; setTimeout(() => q.focus(), 300);
+    q.oninput = () => { run(); animateIn($("#qres", sh) || sh); }; setTimeout(() => q.focus(), 300);
   }
 
   // ---------- global wiring ----------

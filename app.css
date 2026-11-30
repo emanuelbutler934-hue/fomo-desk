@@ -250,6 +250,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:28px;heigh
 /* motion: enter, flash, pulse, press, pull-to-refresh. transform and opacity only. */
 .enter{animation:card-in .48s cubic-bezier(.16,1,.3,1) both}
 @keyframes card-in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.view.view-in{animation:view-in .36s cubic-bezier(.16,1,.3,1) both}
+@keyframes view-in{from{opacity:0;transform:translateX(var(--slide, 24px))}to{opacity:1;transform:none}}
 .flash-up,.flash-down{position:relative}
 .flash-up::after,.flash-down::after{content:"";position:absolute;inset:-2px -6px;border-radius:10px;pointer-events:none;animation:flash-fade .7s ease-out both}
 .flash-up::after{background:rgba(0,211,90,.32)}
@@ -278,5 +280,5 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:28px;heigh
   .sk{animation:none;opacity:.75}
   .sheet,.scrim,.toast,.beam,.disc,.layer .mk,.switch,.switch::after,
   .btn,.iconbtn,.tab,.row,.bcard,.seg button,.ranges button,.more,.back,.lrow,.ptr{transition:none!important}
-  .enter,.flash-up::after,.flash-down::after,.dot.live,.dot.pulse,.health.on,.ptr.spin{animation:none!important}
+  .enter,.view.view-in,.flash-up::after,.flash-down::after,.dot.live,.dot.pulse,.health.on,.ptr.spin{animation:none!important}
 }

@@ -70,6 +70,7 @@
     activity: cur => API ? api("/api/activity" + (cur ? "?before=" + enc(cur) : "")) : stat(cur || "activity.json"),
     orders: () => API ? api("/api/orders") : stat("orders.json"),
     account: () => API ? api("/api/account") : stat("account.json"),
+    burner: () => API ? api("/api/burner") : stat("burner.json"),
     coin: m => API ? api("/api/coin/" + enc(m)) : stat("coin/" + enc(m) + ".json"),
     audit: m => API ? api("/api/audit/" + enc(m)) : stat("audit/" + enc(m) + ".json"),
     bot: async n => {
@@ -294,6 +295,7 @@
       <div class="screen" id="screen"><img alt="" id="f0"><img alt="" id="f1"><div class="empty" id="screenempty"></div>
         <div class="tl" id="screentl"></div><div class="tr" id="screentr"></div></div>
       <div class="lastorder" id="lastorder">${sk("70%", 18)}</div>
+      <div id="burnerwrap"></div>
       <div class="sh"><h2 id="botshead">Bots</h2></div>
       <div class="carousel" id="carousel">${BOTS.map(() => `<div class="bcard">${sk("50%", 18)}<div style="height:12px"></div>${sk("100%", 90)}</div>`).join("")}</div>
       <div class="sh"><h2>Activity</h2><a href="#/activity">See all</a></div>
@@ -322,7 +324,7 @@
     const bt = money(st.balance);
     $("#balnum").classList.toggle("long", bt.length > 8);
     odo($("#balnum"), bt);
-    $("#paperpill").innerHTML = st.paper ? '<span class="pill paper">PAPER</span>' : "";
+    $("#paperpill").innerHTML = (st.paper ? '<span class="pill paper">PAPER</span> ' : '<span class="cashlab">FOMO wallet</span> ');
     const neg = st.todayPct != null && st.todayPct < 0;
     $("#today").innerHTML = st.todayPct == null ? sk("150px", 22) :
       `<span class="${neg ? "down" : "up"}">${pct(st.todayPct)}</span><span class="pill mult ${neg ? "neg" : ""}">${st.multiplier != null ? st.multiplier.toFixed(2) + "×" : ""}</span><span class="ter" style="font-size:15px">today</span>`;
@@ -332,6 +334,7 @@
     const o = S.orders && (S.orders.rows || []).find(x => x.status !== "skipped");
     $("#lastorder").innerHTML = !S.orders ? sk("70%", 18) : !o ? '<span class="t muted">No orders yet today</span>' :
       `<span class="t">${esc(orderLine(o))}</span>${checksHTML(o.checks || {})}`;
+    paintBurner(st.burner);
     // bots
     const running = (st.bots || []).filter(b => b.status === "ok").length;
     $("#botshead").textContent = S.err === "asleep" ? "Bots · asleep" : `Bots · ${running} running`;
@@ -354,6 +357,47 @@
     const verb = o.status === "done" ? (o.side === "buy" ? "Bought" : "Sold") : (o.side === "buy" ? "Buy" : "Sell");
     const st = o.paper ? "PAPER" : o.status === "done" ? "verified" : o.status;
     return `${verb} ${sym}${usd != null ? " · " + money(usd) : o.pct ? " · " + o.pct + "%" : ""} · ${st}`;
+  }
+
+  // Read-only Burner wallet card. No settings, no send, no withdraw.
+  function paintBurner(b) {
+    const wrap = $("#burnerwrap");
+    if (!wrap) return;
+    if (!b || (!b.address && !b.exists && !b.enabled && b.sol == null)) { wrap.innerHTML = ""; return; }
+    const mode = b.armed ? "LIVE" : (b.enabled && b.mode === "paper" ? "PAPER" : (b.enabled ? String(b.mode || "").toUpperCase() : "Off"));
+    const pill = b.armed ? "mult" : (b.enabled && b.mode === "paper" ? "paper" : "");
+    const usd = b.valueUsd != null ? money(b.valueUsd) : "—";
+    const sol = b.sol != null ? Number(b.sol).toFixed(4) + " SOL" : "";
+    const px = b.solUsd != null ? " · " + money(b.solUsd) + " / SOL" : "";
+    const addr = b.address || "";
+    const pnl = b.realizedPnlTodayUsd;
+    const pnlH = pnl == null ? "" : `<span class="${pnl < 0 ? "down" : "up"}">${money(pnl)} today</span>`;
+    const left = b.dailyLossRemainingUsd, cap = b.dailyLossCapUsd, maxT = b.maxTradeUsd;
+    const capH = left != null && cap != null ? `${money(left)} left of ${money(cap)} daily cap` : "";
+    const tradeH = maxT != null ? money(maxT) + " / trade" : "";
+    const bits = [pnlH, capH, tradeH].filter(Boolean).join('<span class="ter"> · </span>');
+    const open = b.open || [];
+    const openH = open.length
+      ? `<div class="open">${open.map(p => {
+          const v = p.valueUsd != null ? money(p.valueUsd) : (p.costUsd != null ? money(p.costUsd) + " cost" : "—");
+          const pn = p.pnlUsd != null ? `<span class="${p.pnlUsd < 0 ? "down" : "up"}">${money(p.pnlUsd)}</span>` : "";
+          const body = `<span class="os">${esc(p.symbol || (p.mint || "").slice(0, 6))}</span><span>${v} ${pn}</span>`;
+          return p.link ? `<a class="orow" href="${esc(p.link)}" target="_blank" rel="noopener noreferrer">${body}</a>`
+                        : `<div class="orow">${body}</div>`;
+        }).join("")}</div>`
+      : '<div class="bmeta">No open trades</div>';
+    const stt = b.stats || {};
+    wrap.innerHTML = `<section class="burner" id="burnercard">
+      <div class="bh"><span class="btitle">Burner wallet</span><span class="pill ${pill}">${esc(mode || "—")}</span></div>
+      <div class="bum">${usd}</div>
+      <div class="bmeta">${esc(sol)}${sol ? esc(px) : ""}</div>
+      ${addr ? `<div class="addr" id="burneraddr">${esc(addr)}</div>` : ""}
+      <div class="bmeta" style="margin-top:8px">${bits}</div>
+      ${openH}
+      <div class="bmeta" style="margin-top:8px">${stt.buys || 0} buys · ${stt.sells || 0} sells · ${stt.refused || 0} refused · ${stt.errors || 0} errors</div>
+    </section>`;
+    const a = $("#burneraddr");
+    if (a && addr) a.onclick = () => copy(addr).then(() => toast("Burner address copied")).catch(() => {});
   }
 
   // LIVE SCREEN card: double buffered, never flashes; never an invented frame

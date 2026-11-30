@@ -289,7 +289,8 @@
         <a class="iconbtn" href="#/activity" aria-label="Activity">${I.bell}<span class="bell-dot" id="belldot" hidden></span></a></header>
       ${errRow()}
       <section class="bal"><div class="bal-line"><div id="balnum" class="bal-num">${sk("210px", 72)}</div><span id="paperpill"></span></div>
-        <div class="sub-line" id="today">${sk("150px", 22, "margin-top:8px")}</div></section>
+        <div class="sub-line" id="today">${sk("150px", 22, "margin-top:8px")}</div>
+        <div class="sub-line ter" id="deskcaps"></div></section>
       <div class="chart-wrap" id="chartwrap"><canvas id="chart"></canvas><div class="chart-empty" id="chartempty" hidden>Waiting for the first trade</div><div id="chartsk" style="position:absolute;inset:0 16px">${sk("100%", 210)}</div></div>
       <div class="ranges" id="ranges">${RANGES.map(r => `<button data-range="${r}" class="${r === S.range ? "on" : ""}"><span>${r}</span></button>`).join("")}</div>
       <div class="screen" id="screen"><img alt="" id="f0"><img alt="" id="f1"><div class="empty" id="screenempty"></div>
@@ -328,6 +329,14 @@
     const neg = st.todayPct != null && st.todayPct < 0;
     $("#today").innerHTML = st.todayPct == null ? sk("150px", 22) :
       `<span class="${neg ? "down" : "up"}">${pct(st.todayPct)}</span><span class="pill mult ${neg ? "neg" : ""}">${st.multiplier != null ? st.multiplier.toFixed(2) + "×" : ""}</span><span class="ter" style="font-size:15px">today</span>`;
+    const capsEl = $("#deskcaps");
+    if (capsEl) {
+      const bits = [];
+      if (st.maxTicketUsd != null) bits.push(money(st.maxTicketUsd) + " / trade");
+      if (st.dailyLossCapUsd != null) bits.push(money(st.dailyLossCapUsd) + " daily loss cap");
+      if (st.realizedPnlTodayUsd != null) bits.push(`<span class="${st.realizedPnlTodayUsd < 0 ? "down" : "up"}">${money(st.realizedPnlTodayUsd)} realized today</span>`);
+      capsEl.innerHTML = bits.join('<span class="ter"> · </span>');
+    }
     drawChart(false);
     updateScreen();
     // last order

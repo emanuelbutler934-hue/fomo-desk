@@ -1,5 +1,5 @@
 /* Desk service worker: the app shell works offline. Data (d/..., /api/...) is never cached or touched here. */
-const V = "desk-shell-v4";
+const V = "desk-shell-v5";
 const SHELL = ["./", "index.html", "app.css", "app.js", "chart.js", "manifest.json", "icons/apple-touch-icon.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
@@ -9,8 +9,8 @@ self.addEventListener("fetch", e => {
   const scope = new URL(self.registration.scope).pathname;
   const rel = u.pathname.startsWith(scope) ? u.pathname.slice(scope.length) || "./" : null;
   if (rel === null || !SHELL.includes(rel === "" ? "./" : rel)) return;
-  e.respondWith(fetch(e.request).then(r => { if (r.ok) { const cp = r.clone(); caches.open(V).then(c => c.put(e.request, cp)); } return r; })
-    .catch(() => caches.match(e.request)));
+  e.respondWith(fetch(e.request, {cache: "no-store"}).then(r => { if (r.ok) { const cp = r.clone(); caches.open(V).then(c => c.put(e.request, cp)); } return r; })
+    .catch(() => caches.match(e.request, {ignoreSearch: true})));
 });
 /* Web push (only if the app sits on the home screen and you allowed it; Plan B uses Telegram). The payload carries the
    FOMO link made by links.py on the desk. */

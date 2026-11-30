@@ -493,7 +493,7 @@
     const exit = c.exitLine != null ? c.exitLine : c.stopLine;
     const pos = c.position;
     $("#coin").innerHTML = `
-      <div class="coin-h"><span class="coin-name">${esc(c.name || c.symbol)}</span>${sh ? `<a class="chip ${good ? "good" : "badc"}" href="#/audit/${enc(c.mint)}">🛡 ${esc(sh)}</a>` : ""}</div>
+      <div class="coin-h"><span class="coin-name">${esc(c.name || c.symbol)}</span>${sh ? `<a class="chip ${good ? "good" : "badc"}" href="#/audit/${enc(c.mint)}">🛡 ${esc(sh)}</a>` : ""}${c.rug && c.rug.score != null ? `<span class="chip ${(c.rug.score >= 70 && !(c.rug.flags || []).length) ? "good" : "badc"}">rug ${Math.round(c.rug.score)}${(c.rug.flags || []).length ? " · " + (c.rug.flags.slice(0, 3).join(", ")) : ""}</span>` : ""}</div>
       <div class="sec" style="margin-top:2px">${esc(c.symbol)} · ${esc(c.chain || "Solana")}${c.ageHours != null ? " · " + age(c.ageHours) : ""}</div>
       <div class="price">${c.price != null ? esc(price(c.price)) : sk("70%", 64)}</div>
       ${since != null ? `<div class="${since >= 0 ? "up" : "down"}" style="font-weight:600">${since >= 0 ? "▲" : "▼"} ${Math.abs(since).toFixed(2)}% since entry</div>` : ""}

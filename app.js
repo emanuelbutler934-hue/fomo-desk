@@ -105,11 +105,14 @@
       const age = Date.now() / 1000 - st.ts;
       S.err = API ? null : age > STALE_S ? "stale" : age > ASLEEP_S ? "asleep" : null;
       if (!S.account || (++S.pollN % 4) === 0) src.account().then(a => { S.account = a; if (route().name === "account") renderAccount(); }).catch(() => {});
+      watchOrders();
     } catch (e) {
       S.err = e.nokey ? "nokey" : (e.status === 401 ? "auth" : "offline");
     } finally {
       S.polling = false; S.nextTry = Date.now() + POLL_S * 1000;
       update();
+      const ptr = $("#ptr");
+      if (ptr) { ptr.classList.remove("shown", "spin"); ptr.style.transform = ""; ptr.style.opacity = ""; }
     }
   }
 
@@ -214,6 +217,91 @@
     });
   }
 
+  // motion: enter, number tween, flash, trade toast, pull-to-refresh
+  let enterPending = false, seenOrd = null;
+  const markEnter = () => { enterPending = true; };
+  const numFrom = s => {
+    if (s == null) return null;
+    const n = parseFloat(String(s).replace(/[$,×%]/g, "").replace(/,/g, "").trim());
+    return isFinite(n) ? n : null;
+  };
+  function flash(el, up) {
+    if (!el || reduced()) return;
+    el.classList.remove("flash-up", "flash-down");
+    void el.offsetWidth;
+    el.classList.add(up ? "flash-up" : "flash-down");
+    clearTimeout(el._ft);
+    el._ft = setTimeout(() => el.classList.remove("flash-up", "flash-down"), 700);
+  }
+  function setMoney(el, text, doFlash) {
+    if (!el) return;
+    const old = el.dataset.v;
+    odo(el, text);
+    if (doFlash !== false && old && old !== text) {
+      const a = numFrom(old), b = numFrom(text);
+      flash(el, a == null || b == null || b >= a);
+    }
+  }
+  function playEnter(root) {
+    if (!enterPending) return;
+    enterPending = false;
+    if (reduced()) return;
+    const box = root || $("#view");
+    if (!box) return;
+    const els = $$(".bal, .chart-wrap, .screen, .burner, .bcard, .list, .poscard, .stats, .audit, .group, .lastorder, .ranges", box);
+    els.forEach((el, i) => {
+      el.classList.remove("enter");
+      el.style.animationDelay = Math.min(i, 14) * 45 + "ms";
+    });
+    void box.offsetWidth;
+    els.forEach(el => el.classList.add("enter"));
+  }
+  function watchOrders() {
+    const rows = (S.orders && S.orders.rows) || [];
+    if (seenOrd === null) {
+      seenOrd = new Set(rows.map(r => r && r.id != null ? String(r.id) : "").filter(Boolean));
+      return;
+    }
+    const fresh = rows.filter(r => r && r.id != null && !seenOrd.has(String(r.id)) && r.status !== "skipped");
+    rows.forEach(r => { if (r && r.id != null) seenOrd.add(String(r.id)); });
+    if (!fresh.length) return;
+    const o = fresh[0];
+    toast(orderLine(o), o.side === "sell" ? "sell" : "buy");
+  }
+  function bindPtr() {
+    const el = $("#ptr");
+    if (!el) return;
+    let y0 = 0, armed = false, pulling = false, dist = 0;
+    const MAX = 72, NEED = 54;
+    const atTop = () => (window.scrollY || document.documentElement.scrollTop || 0) < 2;
+    const reset = () => { if (!S.polling) { el.classList.remove("shown", "spin"); el.style.transform = ""; el.style.opacity = ""; } };
+    document.addEventListener("touchstart", e => {
+      if (!atTop() || $(".sheet") || e.touches.length !== 1) { armed = false; return; }
+      armed = true; pulling = false; y0 = e.touches[0].clientY; dist = 0;
+    }, { passive: true });
+    document.addEventListener("touchmove", e => {
+      if (!armed || S.polling) return;
+      const dy = e.touches[0].clientY - y0;
+      if (dy < 10 || !atTop()) return;
+      pulling = true;
+      dist = Math.min(MAX, dy * 0.5);
+      const t = dist / MAX;
+      el.classList.add("shown"); el.classList.remove("spin");
+      el.style.transform = "scale(" + (0.55 + 0.45 * t).toFixed(3) + ")";
+      el.style.opacity = String(t);
+    }, { passive: true });
+    document.addEventListener("touchend", () => {
+      if (!armed) return;
+      armed = false;
+      if (pulling && dist >= NEED && !S.polling) {
+        el.style.transform = ""; el.style.opacity = "";
+        el.classList.add("shown", "spin");
+        poll();
+      } else reset();
+      pulling = false; dist = 0;
+    }, { passive: true });
+  }
+
   function actRow(r) {
     const v = r.value || "", cls = r.kind === "rejected" ? "skip" : v.startsWith("+") ? "pos" : v.startsWith("-") ? "neg" : "";
     const go = r.mint ? (r.tap === "audit" ? "#/audit/" : "#/coin/") + enc(r.mint) : "";
@@ -263,6 +351,7 @@
   let current = null;
   function go() {
     const r = route();
+    markEnter();
     closeSheet();
     $$(".tab").forEach(t => t.classList.toggle("on", t.dataset.tab === (r.name === "coin" || r.name === "audit" ? "" : r.name)));
     current = r.name + ":" + (r.arg || "");
@@ -284,7 +373,7 @@
   function renderHome() {
     $("#view").innerHTML = `
       <header class="navbar"><a href="#/account" class="iconbtn" aria-label="Account"><span class="avatar">D</span></a>
-        <a href="#/account" class="title">Grok Bot <span class="chev">›</span></a>
+        <a href="#/account" class="title">Grok Bot <span class="chev">›</span><span id="health" class="health off" title="Desk"></span></a>
         <button class="iconbtn" id="btn-search" aria-label="Search">${I.search}</button>
         <a class="iconbtn" href="#/activity" aria-label="Activity">${I.bell}<span class="bell-dot" id="belldot" hidden></span></a></header>
       ${errRow()}
@@ -324,25 +413,57 @@
     if (!$("#balnum .odo")) $("#balnum").innerHTML = "";
     const bt = money(st.balance);
     $("#balnum").classList.toggle("long", bt.length > 8);
-    odo($("#balnum"), bt);
+    setMoney($("#balnum"), bt);
     $("#paperpill").innerHTML = (st.paper ? '<span class="pill paper">PAPER</span> ' : '<span class="cashlab">FOMO wallet</span> ');
     const neg = st.todayPct != null && st.todayPct < 0;
-    $("#today").innerHTML = st.todayPct == null ? sk("150px", 22) :
-      `<span class="${neg ? "down" : "up"}">${pct(st.todayPct)}</span><span class="pill mult ${neg ? "neg" : ""}">${st.multiplier != null ? st.multiplier.toFixed(2) + "×" : ""}</span><span class="ter" style="font-size:15px">today</span>`;
+    if (st.todayPct == null) {
+      if (!$("#today .sk")) $("#today").innerHTML = sk("150px", 22);
+    } else if (!$("#todaypct")) {
+      $("#today").innerHTML = `<span id="todaypct" class="${neg ? "down" : "up"}">${pct(st.todayPct)}</span><span id="todaymult" class="pill mult ${neg ? "neg" : ""}">${st.multiplier != null ? st.multiplier.toFixed(2) + "×" : ""}</span><span class="ter" style="font-size:15px">today</span>`;
+      $("#todaypct").dataset.v = pct(st.todayPct);
+    } else {
+      const el = $("#todaypct");
+      el.className = neg ? "down" : "up";
+      setMoney(el, pct(st.todayPct));
+      const m = $("#todaymult");
+      if (m) { m.className = "pill mult " + (neg ? "neg" : ""); m.textContent = st.multiplier != null ? st.multiplier.toFixed(2) + "×" : ""; }
+    }
     const capsEl = $("#deskcaps");
     if (capsEl) {
-      const bits = [];
-      if (st.maxTicketUsd != null) bits.push(money(st.maxTicketUsd) + " / trade");
-      if (st.dailyLossCapUsd != null) bits.push(money(st.dailyLossCapUsd) + " daily loss cap");
-      if (st.realizedPnlTodayUsd != null) bits.push(`<span class="${st.realizedPnlTodayUsd < 0 ? "down" : "up"}">${money(st.realizedPnlTodayUsd)} realized today</span>`);
-      capsEl.innerHTML = bits.join('<span class="ter"> · </span>');
+      const has = (st.maxTicketUsd != null ? 1 : 0) + (st.dailyLossCapUsd != null ? 2 : 0) + (st.realizedPnlTodayUsd != null ? 4 : 0);
+      if (capsEl.dataset.has !== String(has)) {
+        capsEl.dataset.has = String(has);
+        const bits = [];
+        if (st.maxTicketUsd != null) bits.push(`<span id="maxticket">${money(st.maxTicketUsd)} / trade</span>`);
+        if (st.dailyLossCapUsd != null) bits.push(`<span id="dailycap">${money(st.dailyLossCapUsd)} daily loss cap</span>`);
+        if (st.realizedPnlTodayUsd != null) bits.push(`<span id="realizedpnl" class="${st.realizedPnlTodayUsd < 0 ? "down" : "up"}">${money(st.realizedPnlTodayUsd)} realized today</span>`);
+        capsEl.innerHTML = bits.join('<span class="ter"> · </span>');
+        if ($("#realizedpnl")) $("#realizedpnl").dataset.v = money(st.realizedPnlTodayUsd) + " realized today";
+      } else {
+        if ($("#maxticket") && st.maxTicketUsd != null) $("#maxticket").textContent = money(st.maxTicketUsd) + " / trade";
+        if ($("#dailycap") && st.dailyLossCapUsd != null) $("#dailycap").textContent = money(st.dailyLossCapUsd) + " daily loss cap";
+        const rp = $("#realizedpnl");
+        if (rp && st.realizedPnlTodayUsd != null) {
+          rp.className = st.realizedPnlTodayUsd < 0 ? "down" : "up";
+          setMoney(rp, money(st.realizedPnlTodayUsd) + " realized today");
+        }
+      }
     }
+    const hz = $("#health");
+    if (hz) { const ok = !S.err; hz.classList.toggle("on", ok); hz.classList.toggle("off", !ok); hz.title = ok ? "Desk live" : (S.err === "asleep" ? "Desk asleep" : "Desk offline"); }
     drawChart(false);
     updateScreen();
     // last order
     const o = S.orders && (S.orders.rows || []).find(x => x.status !== "skipped");
-    $("#lastorder").innerHTML = !S.orders ? sk("70%", 18) : !o ? '<span class="t muted">No orders yet today</span>' :
-      `<span class="t">${esc(orderLine(o))}</span>${checksHTML(o.checks || {})}`;
+    const lo = $("#lastorder");
+    const line = !S.orders ? "" : !o ? "none" : orderLine(o);
+    if (lo && lo.dataset.sig !== line) {
+      const had = lo.dataset.sig;
+      lo.dataset.sig = line;
+      lo.innerHTML = !S.orders ? sk("70%", 18) : !o ? '<span class="t muted">No orders yet today</span>' :
+        `<span class="t">${esc(orderLine(o))}</span>${checksHTML(o.checks || {})}`;
+      if (had && line && line !== "none") flash(lo, !(o && o.side === "sell"));
+    }
     paintBurner(st.burner);
     // bots
     const running = (st.bots || []).filter(b => b.status === "ok").length;
@@ -360,6 +481,7 @@
       if ($("#homeact").dataset.sig !== s2) { $("#homeact").dataset.sig = s2;
         $("#homeact").innerHTML = rows.length ? `<div class="list">${rows.map(actRow).join("")}</div>` : '<div class="empty-state">Waiting for the first trade</div>'; }
     }
+    playEnter();
   }
   function orderLine(o) {
     const sym = o.symbol || (o.mint || "").slice(0, 6), usd = o.fillUsd != null ? o.fillUsd : o.usd;
@@ -372,7 +494,7 @@
   function paintBurner(b) {
     const wrap = $("#burnerwrap");
     if (!wrap) return;
-    if (!b || (!b.address && !b.exists && !b.enabled && b.sol == null)) { wrap.innerHTML = ""; return; }
+    if (!b || (!b.address && !b.exists && !b.enabled && b.sol == null)) { wrap.innerHTML = ""; wrap.dataset.sig = ""; return; }
     const mode = b.armed ? "LIVE" : (b.enabled && b.mode === "paper" ? "PAPER" : (b.enabled ? String(b.mode || "").toUpperCase() : "Off"));
     const pill = b.armed ? "mult" : (b.enabled && b.mode === "paper" ? "paper" : "");
     const usd = b.valueUsd != null ? money(b.valueUsd) : "—";
@@ -380,33 +502,68 @@
     const px = b.solUsd != null ? " · " + money(b.solUsd) + " / SOL" : "";
     const addr = b.address || "";
     const pnl = b.realizedPnlTodayUsd;
-    const pnlH = pnl == null ? "" : `<span class="${pnl < 0 ? "down" : "up"}">${money(pnl)} today</span>`;
-    const left = b.dailyLossRemainingUsd, cap = b.dailyLossCapUsd, maxT = b.maxTradeUsd;
-    const capH = left != null && cap != null ? `${money(left)} left of ${money(cap)} daily cap` : "";
+    const left = b.dailyLossRemainingUsd, capv = b.dailyLossCapUsd, maxT = b.maxTradeUsd;
+    const capH = left != null && capv != null ? `${money(left)} left of ${money(capv)} daily cap` : "";
     const tradeH = maxT != null ? money(maxT) + " / trade" : "";
-    const bits = [pnlH, capH, tradeH].filter(Boolean).join('<span class="ter"> · </span>');
     const open = b.open || [];
-    const openH = open.length
+    const stt = b.stats || {};
+    const sig = JSON.stringify({ addr, mode, pill, open: open.map(p => [p.mint, p.symbol, !!p.link]), hasPnl: pnl != null, capH: !!capH, tradeH: !!tradeH, sol: !!sol });
+    const bindAddr = () => {
+      const a = $("#burneraddr");
+      if (a && addr) a.onclick = () => copy(addr).then(() => toast("Burner address copied")).catch(() => {});
+    };
+    const bitsHTML = () => {
+      const pnlH = pnl == null ? "" : `<span id="burnerpnl" class="${pnl < 0 ? "down" : "up"}">${money(pnl)} today</span>`;
+      return [pnlH, capH ? `<span id="burnercap">${esc(capH)}</span>` : "", tradeH ? `<span id="burnertrade">${esc(tradeH)}</span>` : ""].filter(Boolean).join('<span class="ter"> · </span>');
+    };
+    const openH = () => open.length
       ? `<div class="open">${open.map(p => {
           const v = p.valueUsd != null ? money(p.valueUsd) : (p.costUsd != null ? money(p.costUsd) + " cost" : "—");
-          const pn = p.pnlUsd != null ? `<span class="${p.pnlUsd < 0 ? "down" : "up"}">${money(p.pnlUsd)}</span>` : "";
-          const body = `<span class="os">${esc(p.symbol || (p.mint || "").slice(0, 6))}</span><span>${v} ${pn}</span>`;
-          return p.link ? `<a class="orow" href="${esc(p.link)}" target="_blank" rel="noopener noreferrer">${body}</a>`
-                        : `<div class="orow">${body}</div>`;
+          const pn = p.pnlUsd != null ? `<span data-bpnl class="${p.pnlUsd < 0 ? "down" : "up"}">${money(p.pnlUsd)}</span>` : "";
+          const body = `<span class="os">${esc(p.symbol || (p.mint || "").slice(0, 6))}</span><span><span data-bval>${v}</span> ${pn}</span>`;
+          return p.link ? `<a class="orow" data-mint="${esc(p.mint || "")}" href="${esc(p.link)}" target="_blank" rel="noopener noreferrer">${body}</a>`
+                        : `<div class="orow" data-mint="${esc(p.mint || "")}">${body}</div>`;
         }).join("")}</div>`
       : '<div class="bmeta">No open trades</div>';
-    const stt = b.stats || {};
-    wrap.innerHTML = `<section class="burner" id="burnercard">
-      <div class="bh"><span class="btitle">Burner wallet</span><span class="pill ${pill}">${esc(mode || "—")}</span></div>
-      <div class="bum">${usd}</div>
-      <div class="bmeta">${esc(sol)}${sol ? esc(px) : ""}</div>
+    const statsH = `${stt.buys || 0} buys · ${stt.sells || 0} sells · ${stt.refused || 0} refused · ${stt.errors || 0} errors`;
+    if (wrap.dataset.sig !== sig) {
+      wrap.dataset.sig = sig;
+      wrap.innerHTML = `<section class="burner" id="burnercard">
+      <div class="bh"><span class="btitle">Burner wallet</span><span id="bmode" class="pill ${pill}">${esc(mode || "—")}</span></div>
+      <div class="bum" id="bum">${usd}</div>
+      <div class="bmeta" id="bsol">${esc(sol)}${sol ? esc(px) : ""}</div>
       ${addr ? `<div class="addr" id="burneraddr">${esc(addr)}</div>` : ""}
-      <div class="bmeta" style="margin-top:8px">${bits}</div>
-      ${openH}
-      <div class="bmeta" style="margin-top:8px">${stt.buys || 0} buys · ${stt.sells || 0} sells · ${stt.refused || 0} refused · ${stt.errors || 0} errors</div>
+      <div class="bmeta" id="bbits" style="margin-top:8px">${bitsHTML()}</div>
+      <div id="bopen">${openH()}</div>
+      <div class="bmeta" id="bstats" style="margin-top:8px">${statsH}</div>
     </section>`;
-    const a = $("#burneraddr");
-    if (a && addr) a.onclick = () => copy(addr).then(() => toast("Burner address copied")).catch(() => {});
+      bindAddr();
+      const bum = $("#bum"); if (bum) bum.dataset.v = usd;
+      const bp = $("#burnerpnl"); if (bp) bp.dataset.v = money(pnl);
+      return;
+    }
+    setMoney($("#bum"), usd);
+    const solEl = $("#bsol"); if (solEl) solEl.textContent = (sol || "") + (sol ? px : "");
+    if ($("#burnerpnl") && pnl != null) {
+      const el = $("#burnerpnl");
+      el.className = pnl < 0 ? "down" : "up";
+      setMoney(el, money(pnl) + " today");
+    }
+    const capEl = $("#burnercap"); if (capEl && capH) capEl.textContent = capH;
+    open.forEach(p => {
+      const key = p.mint || "";
+      const row = $$(".orow", wrap).find(r => r.getAttribute("data-mint") === key);
+      if (!row) return;
+      const v = p.valueUsd != null ? money(p.valueUsd) : (p.costUsd != null ? money(p.costUsd) + " cost" : "—");
+      const val = row.querySelector("[data-bval]");
+      if (val) setMoney(val, v, false);
+      const pnEl = row.querySelector("[data-bpnl]");
+      if (pnEl && p.pnlUsd != null) {
+        pnEl.className = p.pnlUsd < 0 ? "down" : "up";
+        setMoney(pnEl, money(p.pnlUsd));
+      }
+    });
+    const stEl = $("#bstats"); if (stEl) stEl.textContent = statsH;
   }
 
   // LIVE SCREEN card: double buffered, never flashes; never an invented frame
@@ -491,6 +648,7 @@
         ${dec == null ? sk("100%", 40) : dec.length ? `<div class="list plain" style="background:#000">${dec.slice(0, 20).map(x => decRow(c.name, x)).join("")}</div>` : '<div class="small muted">No decisions yet today</div>'}
       </div>`;
     }).join("");
+    playEnter();
   }
   function decRow(bot, x) {
     const go = x.mint ? (bot === "analyst" || bot === "scanner" ? "#/audit/" : "#/coin/") + enc(x.mint) : "";
@@ -518,6 +676,7 @@
       try { const p = await src.activity(actPages.next); actPages.rows = actPages.rows.concat(p.rows); actPages.next = nextCursor(p); remember(p.rows); updateActivity(); }
       catch (_) { m.textContent = "Couldn't load · tap to retry"; } };
     bellDot();
+    playEnter();
   }
   function bellDot() { const b = $("#belldot"); if (!b || !S.activity) return; const top = (S.activity.rows || [])[0];
     b.hidden = !(top && String(top.id) !== LS.getItem("desk.seenAct")); }
@@ -560,6 +719,7 @@
         <button class="btn danger ${c.canSell ? "" : "off"}" id="sellnow">Sell now</button></div>`;
     requestAnimationFrame(() => DeskCharts.candles($("#candles"), c.candles, exit, c.exitLine != null ? "exit " + price(exit) : exit != null ? "stop " + price(exit) : null));
     $("#sellnow").onclick = () => sellSheet(c);
+    playEnter();
   }
   function sellSheet(c) {
     let p = 100;
@@ -599,6 +759,7 @@
       <div class="btns">${a.link ? `<a class="btn" href="${esc(a.link)}" target="_blank" rel="noopener noreferrer">Open on FOMO</a>` : ""}<a class="btn" href="#/coin/${enc(a.mint)}">Coin</a></div>`;
     const discs = $$(".disc"), rows = $$(".layer"), beam = $("#beam");
     const mark = i => { rows[i].classList.add("done"); discs[i].classList.add(L[i].pass === true ? "ok" : L[i].pass === false ? "bad" : "na"); };
+    playEnter();
     if (reduced()) { L.forEach((_, i) => mark(i)); return; }
     beam.style.opacity = 1; let i = 0;
     const step = () => { if (route().name !== "audit") return; if (i >= 8) { beam.style.opacity = 0; return; }
@@ -677,6 +838,7 @@
       : openSheet(`<h4>Send test push</h4><p>Telegram is ${esc((a.pushes && a.pushes.telegram) || "not connected")}. Nothing was sent.</p><button class="btn" data-close>OK</button>`);
     $("#watch").onclick = () => openSheet(`<h4>Watch in Grok Bot</h4><p>Your bot's own computer is shown in the Grok Bot app: open this bot's chat and tap its computer to watch live. The card on Home shows the newest frame the desk published.</p><button class="btn" data-close>OK</button>`);
     $("#forget").onclick = () => { LS.removeItem("desk.d"); LS.removeItem("desk.t"); S.state = null; S.account = null; toast("Data link removed"); poll(); renderAccount(); };
+    playEnter();
   }
   function findSetting(key) { const g = (S.account && S.account.settings) || {}; for (const k in g) { const s = g[k].find(x => x.key === key); if (s) return s; } return { key, type: "text" }; }
   function editSheet(key) {
@@ -745,7 +907,7 @@
   }
   function closeSheet() { const r = $("#sheet-root"); if (r) r.innerHTML = ""; }
   let toastT = null;
-  function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("on"), 1800); }
+  function toast(t, kind) { const el = $("#toast"); el.textContent = t; el.classList.remove("buy", "sell"); if (kind) el.classList.add(kind); el.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("on", "buy", "sell"), kind ? 2400 : 1800); }
   async function copy(t) {
     try { await navigator.clipboard.writeText(t); return true; } catch (_) {
       const ta = document.createElement("textarea"); ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select();
@@ -780,6 +942,7 @@
   setInterval(poll, POLL_S * 1000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
   if ("serviceWorker" in navigator && (location.protocol === "https:" || API)) navigator.serviceWorker.register("sw.js").catch(() => {});
+  bindPtr();
   go();
   poll();
 })();

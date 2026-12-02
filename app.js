@@ -71,6 +71,7 @@
     orders: () => API ? api("/api/orders") : stat("orders.json"),
     account: () => API ? api("/api/account") : stat("account.json"),
     burner: () => API ? api("/api/burner") : stat("burner.json"),
+    survivors: () => API ? api("/api/survivors") : stat("survivors.json"),
     coin: m => API ? api("/api/coin/" + enc(m)) : stat("coin/" + enc(m) + ".json"),
     audit: m => API ? api("/api/audit/" + enc(m)) : stat("audit/" + enc(m) + ".json"),
     bot: async n => {
@@ -369,10 +370,10 @@
   function route() {
     const h = location.hash.replace(/^#\/?/, "");
     const [name, arg] = h.split("/");
-    return { name: ["home", "bots", "activity", "account", "coin", "audit"].includes(name) ? name : "home", arg: arg ? decodeURIComponent(arg) : null };
+    return { name: ["home", "bots", "activity", "account", "coin", "audit", "survivors"].includes(name) ? name : "home", arg: arg ? decodeURIComponent(arg) : null };
   }
   let current = null;
-  const TAB_I = { home: 0, bots: 1, activity: 2, account: 3, coin: 2, audit: 2 };
+  const TAB_I = { home: 0, bots: 1, survivors: 1, activity: 2, account: 3, coin: 2, audit: 2 };
   function swapView(dir) {
     const view = $("#view");
     if (!view) return;
@@ -389,12 +390,12 @@
     const prev = current;
     markEnter();
     closeSheet();
-    $$(".tab").forEach(t => t.classList.toggle("on", t.dataset.tab === (r.name === "coin" || r.name === "audit" ? "" : r.name)));
+    $$(".tab").forEach(t => t.classList.toggle("on", t.dataset.tab === (r.name === "coin" || r.name === "audit" ? "" : r.name === "survivors" ? "bots" : r.name)));
     const prevName = prev ? prev.split(":")[0] : "";
     const dir = prev ? ((TAB_I[r.name] ?? 0) >= (TAB_I[prevName] ?? 0) ? 1 : -1) : null;
     current = r.name + ":" + (r.arg || "");
     window.scrollTo(0, 0);
-    ({ home: renderHome, bots: renderBots, activity: renderActivity, account: renderAccount, coin: renderCoin, audit: renderAudit }[r.name])(r.arg);
+    ({ home: renderHome, bots: renderBots, activity: renderActivity, account: renderAccount, coin: renderCoin, audit: renderAudit, survivors: renderSurvivors }[r.name])(r.arg);
     swapView(dir);
   }
   function update() {
@@ -402,6 +403,7 @@
     paintErr();
     if (r.name === "home") updateHome();
     else if (r.name === "bots") updateBots();
+    else if (r.name === "survivors") loadSurvivors();
     else if (r.name === "activity") updateActivity();
     else if (r.name === "account" && !S.account) src.account().then(a => { S.account = a; renderAccount(); }).catch(() => {});
     bellDot();
@@ -666,7 +668,7 @@
 
   // ---------- BOTS ----------
   function renderBots() {
-    $("#view").innerHTML = `<header class="navbar"><div class="center">Bots</div></header>${errRow()}
+    $("#view").innerHTML = `<header class="navbar"><span style="min-width:84px"></span><div class="center">Bots</div><a href="#/survivors" class="small" style="min-width:84px;text-align:right;color:var(--blue)">Survivors ›</a></header>${errRow()}
       <div id="botlist">${BOTS.map(() => `<div class="bcard full">${sk("40%", 20)}<div style="height:10px"></div>${sk("100%", 120)}</div>`).join("")}</div>`;
     loadBots();
     animateIn();
@@ -700,6 +702,46 @@
     return `<div class="row" style="min-height:52px;padding:8px 4px" ${go ? `data-go="${go}"` : ""}><div class="rmain">
       <div class="rt" style="font-size:15px">${esc(x.symbol || (x.mint || "").slice(0, 6))} <span class="muted" style="font-weight:400">· ${esc(x.summary || x.reason || "")}</span></div>
       <div class="rs" style="font-size:13px">${hhmm(x.ts)}</div>${fomoA(x.link)}</div></div>`;
+  }
+
+  // ---------- SURVIVORS (owner t206u: alert only, never bought) ----------
+  function renderSurvivors() {
+    $("#view").innerHTML = `<header class="navbar"><a class="back" href="#/bots">‹ Bots</a><div class="center">Survivors</div><span style="min-width:60px"></span></header>${errRow()}
+      <div class="small muted" style="margin:4px 2px 12px">Coins that held up after their first pump. Alert only: the desk never buys these on its own.</div>
+      <div id="survlist">${[0, 1, 2, 3].map(() => sk("100%", 92, "margin-bottom:8px")).join("")}</div>`;
+    loadSurvivors();
+    animateIn();
+  }
+  const spct = x => x == null ? "—" : (x >= 0 ? "+" : "") + x.toFixed(0) + "%";
+  const kfmt = x => x == null ? "—" : x >= 1e6 ? "$" + (x / 1e6).toFixed(2) + "M" : x >= 1e3 ? "$" + (x / 1e3).toFixed(1) + "K" : money(x, 0);
+  function loadSurvivors() {
+    src.survivors().then(d => { S.survivors = d; paintSurvivors(); }).catch(() => { if (!S.survivors) { const el = $("#survlist"); if (el) el.innerHTML = '<div class="empty-state">Couldn\'t load survivors</div>'; } });
+  }
+  function paintSurvivors() {
+    const el = $("#survlist"), d = S.survivors;
+    if (!el || !d || route().name !== "survivors") return;
+    const sig = JSON.stringify(d.picks.map(p => [p.mint, p.chgNow, p.chg1h, p.chg6h])) + JSON.stringify(d.live);
+    if (el.dataset.sig === sig) return;
+    el.dataset.sig = sig;
+    const v = d.validated || {}, lv = d.live || {};
+    const head = `<div class="bcard full"><div class="row-flex" style="justify-content:space-between"><span class="bname">Track record</span>
+        <span class="chip good">${esc(v.survivalPct)}% held 6h</span></div>
+      <div class="small muted" style="margin-top:6px">Back-test on held-out days: ${esc(v.survivalPct)}% of ${esc(v.heldOut)} picks were at or above the pick price 6 hours later (all coins: ${esc(v.baseRatePct)}%).
+      Live so far: ${lv.judged ? `${lv.hits} of ${lv.judged} (${lv.pct}%)` : "no pick is 6 hours old yet"}. Up to ${esc(d.maxPerDay)} picks a day.</div></div>`;
+    const rows = d.picks.map(p => `<div class="bcard full">
+        <div class="row-flex" style="justify-content:space-between"><span class="bname">${esc(p.symbol || p.mint.slice(0, 6))}</span>
+          <span class="chip ${p.score >= 74 ? "good" : ""}">Score ${esc(Math.round(p.score))}</span></div>
+        <div class="small muted" style="margin-top:4px">${hhmm(p.ts)} · mcap ${kfmt(p.mcap)} · liq ${kfmt(p.liquidity)} · ${Math.round(p.ageMin)} min old · first peak ${kfmt(p.peakMcap)}, ${spct(p.pullPct)} off</div>
+        <div class="row-flex" style="gap:8px;margin-top:8px;flex-wrap:wrap">
+          <span class="chip ${p.chgNow == null ? "" : p.chgNow >= 0 ? "good" : "badc"}">Now ${spct(p.chgNow)}</span>
+          <span class="chip ${p.chg1h == null ? "" : p.chg1h >= 0 ? "good" : "badc"}">1h ${spct(p.chg1h)}</span>
+          <span class="chip ${p.chg6h == null ? "" : p.chg6h >= 0 ? "good" : "badc"}">6h ${spct(p.chg6h)}</span></div>
+        <div class="small" style="margin-top:8px">${esc((p.why || []).join(" · "))}</div>
+        <div class="small muted" style="margin-top:4px">${esc(p.community || "")}</div>
+        <div class="small muted" style="margin-top:2px">${esc(p.wallets || "")}</div>
+        <div style="margin-top:6px">${fomoA(p.url)}</div></div>`).join("");
+    el.innerHTML = head + (rows || '<div class="empty-state">No survivor picks in the last 3 days yet</div>');
+    animateIn(el);
   }
 
   // ---------- ACTIVITY ----------

@@ -730,7 +730,7 @@
       Live so far: ${lv.judged ? `${lv.hits} of ${lv.judged} (${lv.pct}%)` : "no pick is 6 hours old yet"}. Up to ${esc(d.maxPerDay)} picks a day.</div></div>`;
     const rows = d.picks.map(p => `<div class="bcard full">
         <div class="row-flex" style="justify-content:space-between"><span class="bname">${esc(p.symbol || p.mint.slice(0, 6))}</span>
-          <span class="chip ${p.score >= 74 ? "good" : ""}">Score ${esc(Math.round(p.score))}</span></div>
+          <span class="chip ${p.score >= 68 ? "good" : ""}">Score ${esc(Math.round(p.score))}</span></div>
         <div class="small muted" style="margin-top:4px">${hhmm(p.ts)} · mcap ${kfmt(p.mcap)} · liq ${kfmt(p.liquidity)} · ${Math.round(p.ageMin)} min old · first peak ${kfmt(p.peakMcap)}, ${spct(p.pullPct)} off</div>
         <div class="row-flex" style="gap:8px;margin-top:8px;flex-wrap:wrap">
           <span class="chip ${p.chgNow == null ? "" : p.chgNow >= 0 ? "good" : "badc"}">Now ${spct(p.chgNow)}</span>

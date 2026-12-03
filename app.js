@@ -13,6 +13,8 @@
   const STALE_S = 86400;          // published state older than this = the desk is offline
   const ASLEEP_S = 600;           // older than this (heartbeat commit every 5 min + Pages deploy): the desk's computer is paused
   const MINT_RX = /^[1-9A-HJ-NP-Za-km-z]{32,48}$/;
+  const TG_BOT = "Gdadonbot";   // the desk's Telegram bot (public name). Buy / Sell open it with a Confirm button waiting (t237u)
+  const tgLink = (kind, mint, pct) => "https://t.me/" + TG_BOT + "?start=" + (kind === "buy" ? "b_" + mint : "s" + pct + "_" + mint);
   const KEY_RX = /^[A-Za-z0-9_-]{24,200}$/;
   const BOT_TITLE = { scanner: "Scanner", analyst: "Analyst", brain: "Brain", executor: "Executor", risk: "Risk" };
   const BOT_COLOR = { scanner: "#64d2ff", analyst: "#ffd60a", brain: "#bf5af2", executor: "#00d35a", risk: "#ff6b9a" };
@@ -563,7 +565,7 @@
           const v = p.valueUsd != null ? money(p.valueUsd) : (p.costUsd != null ? money(p.costUsd) + " cost" : "—");
           const pn = p.pnlUsd != null ? `<span data-bpnl class="${p.pnlUsd < 0 ? "down" : "up"}">${money(p.pnlUsd)}</span>` : "";
           const body = `<span class="os">${esc(p.symbol || (p.mint || "").slice(0, 6))}</span><span><span data-bval>${v}</span> ${pn}</span>`;
-          return p.link ? `<a class="orow" data-mint="${esc(p.mint || "")}" href="${esc(p.link)}" target="_blank" rel="noopener noreferrer">${body}</a>`
+          return p.mint ? `<a class="orow" data-mint="${esc(p.mint)}" href="#/coin/${enc(p.mint)}">${body}</a>`
                         : `<div class="orow" data-mint="${esc(p.mint || "")}">${body}</div>`;
         }).join("")}</div>`
       : '<div class="bmeta">No open trades</div>';
@@ -810,9 +812,11 @@
         <div class="stat"><div class="l">Holders</div><div class="v" id="coinholders">${c.holders != null ? Number(c.holders).toLocaleString("en-US") : "n/a"}</div></div></div>
       ${pos ? `<div class="poscard">${esc(pos.label)}${pos.valueUsd != null ? `<div class="small muted" style="margin-top:4px">Now <span id="coinposv">${money(pos.valueUsd)}</span>${pos.closedAt ? "" : ""}</div>` : ""}${pos.closedAt ? `<div class="small muted" style="margin-top:4px">Closed ${hhmm(pos.closedAt)} · ${esc(pos.exitReason || "")}${pos.pnlUsd != null ? " · " + (pos.pnlUsd >= 0 ? "+" : "") + money(pos.pnlUsd) : ""}</div>` : ""}</div>` : ""}
       <div class="btns"><a class="btn" href="${esc(c.link)}" target="_blank" rel="noopener noreferrer">Open on FOMO</a>
+        <button class="btn ${c.canSell || c.canBuy === false ? "off" : ""}" id="buynow">Buy</button>
         <button class="btn danger ${c.canSell ? "" : "off"}" id="sellnow">Sell now</button></div>`;
     requestAnimationFrame(() => DeskCharts.candles($("#candles"), c.candles, exit, c.exitLine != null ? "exit " + price(exit) : exit != null ? "stop " + price(exit) : null));
-    $("#sellnow").onclick = () => sellSheet(c);
+    $("#sellnow").onclick = () => { if (c.canSell) sellSheet(c); else toast("No open position to sell"); };
+    $("#buynow").onclick = () => { if (c.canSell) toast("You already hold it"); else buySheet(c); };
     if (c.price != null) tweenText($("#coinprice"), price(c.price));
     if (c.marketCap != null) tweenText($("#coinmc"), short(c.marketCap), false);
     if (pos && pos.valueUsd != null) tweenText($("#coinposv"), money(pos.valueUsd));
@@ -820,12 +824,28 @@
   }
   function sellSheet(c) {
     let p = 100;
-    const body = `<h4>Sell ${esc(c.symbol)}</h4><p>Executor clicks it, then it's verified.</p>
+    const pos = c.position || {};
+    const held = pos.valueUsd != null ? `You hold about ${money(pos.valueUsd)} of it.` : (pos.label ? esc(pos.label) + "." : "");
+    const readback = () => `Sell ${p}% of ${c.symbol}${pos.valueUsd != null ? ` (about ${money(pos.valueUsd * p / 100)})` : ""}`;
+    const confirmH = () => API
+      ? `<button class="btn danger" id="confirmsell">Confirm sell ${p}%</button>`
+      : `<a class="btn danger" id="confirmsell" href="${esc(tgLink("sell", c.mint, p))}" target="_blank" rel="noopener noreferrer">Open Telegram · ${p}% sell</a>
+         <p class="small muted" style="margin-top:8px">Telegram opens with the sell ready. Tap ✅ Confirm there. Nothing sells until you do.</p>`;
+    const body = `<h4 id="sellhead">${esc(readback())}</h4><p>${held} ${API ? "Executor sells it, then it's verified." : ""}</p>
       <div class="seg" id="sellseg">${(c.sellSteps || [25, 50, 100]).map(x => `<button data-p="${x}" class="${x === 100 ? "on" : ""}">${x}%</button>`).join("")}</div>
-      <button class="btn danger" id="confirmsell">Confirm sell</button>`;
+      <div id="sellgo">${confirmH()}</div><button class="btn" data-close>Cancel</button>`;
     const sh = openSheet(body);
-    $("#sellseg", sh).onclick = e => { const b = e.target.closest("button"); if (!b) return; p = +b.dataset.p; $$("#sellseg button", sh).forEach(x => x.classList.toggle("on", x === b)); };
-    $("#confirmsell", sh).onclick = () => act({ kind: "sell", mint: c.mint, symbol: c.symbol, pct: p });
+    const bindGo = () => { const b = $("#confirmsell", sh); if (b && API) b.onclick = () => { if (b.disabled) return; b.disabled = true; b.textContent = "Sending…"; act({ kind: "sell", mint: c.mint, symbol: c.symbol, pct: p }); }; };
+    $("#sellseg", sh).onclick = e => { const b = e.target.closest("button"); if (!b) return; p = +b.dataset.p; $$("#sellseg button", sh).forEach(x => x.classList.toggle("on", x === b));
+      $("#sellhead", sh).textContent = readback(); $("#sellgo", sh).innerHTML = confirmH(); bindGo(); };
+    bindGo();
+  }
+  function buySheet(c) {
+    const sh = openSheet(`<h4>Buy ${esc(c.symbol)}</h4>
+      <p>Telegram opens with the buy ready. The desk checks the coin, then shows the exact amount to the cent with ✅ Confirm and ✖ Cancel. Nothing is bought until you tap Confirm. The Confirm works once and expires in 2 minutes.</p>
+      <a class="btn primary" id="buygo" href="${esc(tgLink("buy", c.mint))}" target="_blank" rel="noopener noreferrer">Open Telegram · buy ${esc(c.symbol)}</a>
+      <button class="btn" data-close>Cancel</button>`);
+    $("#buygo", sh).onclick = () => setTimeout(closeSheet, 400);
   }
 
   // ---------- AUDIT ----------
@@ -970,6 +990,11 @@
     return "";
   }
   async function act(x) {
+    if (!API && x.kind === "sell") {      // Plan B has no write path: the sell goes through Telegram's Confirm button
+      const sh = openSheet(`<h4>Sell ${x.pct}% of ${esc(x.symbol)}</h4><p>Open Telegram, then tap ✅ Confirm.</p>
+        <a class="btn danger" href="${esc(tgLink("sell", x.mint, x.pct))}" target="_blank" rel="noopener noreferrer">Open Telegram</a><button class="btn" data-close>Cancel</button>`);
+      return;
+    }
     if (!API || x.kind === "cmd") {
       if (x.revert) x.revert();
       const cmd = command(x);
@@ -979,6 +1004,8 @@
       $("#copycmd", sh).onclick = async () => { await copy(cmd); toast("Command copied"); closeSheet(); };
       return;
     }
+    if (act.busy) return;                 // one tap = one request (no repeat sells)
+    act.busy = true;
     try {
       let r;
       if (x.kind === "sell") r = await api("/api/sell/" + enc(x.mint), { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, authH()), body: JSON.stringify({ pct: x.pct, confirm: true }) });
@@ -992,7 +1019,7 @@
       if (x.revert) x.revert();
       const msg = (e.body && (e.body.error === "refused" ? Object.values(e.body.details || {}).join("; ") : e.body.error)) || e.message;
       closeSheet(); openSheet(`<h4>Refused</h4><p>${esc(msg)}</p><button class="btn" data-close>OK</button>`);
-    }
+    } finally { setTimeout(() => { act.busy = false; }, 1500); }
   }
 
   // ---------- sheets, toast, share, search ----------

@@ -580,6 +580,8 @@
       <div class="bmeta" id="bbits" style="margin-top:8px">${bitsHTML()}</div>
       <div id="bopen">${openH()}</div>
       <div class="bmeta" id="bstats" style="margin-top:8px">${statsH}</div>
+      <a class="btn" id="bcashout" style="margin-top:10px" href="https://t.me/${TG_BOT}?start=w_all" target="_blank" rel="noopener noreferrer">Cash out all (Telegram)</a>
+      <div class="bmeta" style="margin-top:4px">Opens Telegram. You see the exact amount and tap ✅ Confirm there. It goes to your FOMO wallet only.</div>
     </section>`;
       bindAddr();
       const bum = $("#bum"); if (bum) bum.dataset.v = usd;
